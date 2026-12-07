@@ -185,13 +185,6 @@
 	</script>
 	<script src="$GODOT_URL"></script>
 	<script>
-		// Register Service Worker for persistent caching of game assets across visits
-		if ('serviceWorker' in navigator) {
-			navigator.serviceWorker.register('sw.js', { scope: './' })
-				.then(reg => reg.update().catch(() => {}))
-				.catch(() => {});
-		}
-
 		const GODOT_CONFIG = $GODOT_CONFIG;
 		const loader = document.getElementById('loader');
 		const bar = document.getElementById('bar-inner');
@@ -199,8 +192,19 @@
 		const playBtn = document.getElementById('click-to-play');
 		const errorEl = document.getElementById('error');
 		const retryBtn = document.getElementById('retry-btn');
+		const tipEl = document.getElementById('tip');
 		let engine = null;
-		let downloadComplete = false;
+		let loading = false;
+		let ready = false;
+
+		function showError(message) {
+			loading = false;
+			statusEl.textContent = 'Не удалось загрузить игру';
+			errorEl.style.display = 'block';
+			errorEl.textContent = message;
+			retryBtn.style.display = 'inline-block';
+			playBtn.style.display = 'none';
+		}
 
 		function forceUnlockPointer() {
 			try {
@@ -214,100 +218,109 @@
 		window.addEventListener('blur', forceUnlockPointer);
 		window.addEventListener('pagehide', forceUnlockPointer);
 		window.addEventListener('beforeunload', forceUnlockPointer);
-		document.addEventListener('pointerlockchange', function () {
-			if (document.hidden && document.pointerLockElement) forceUnlockPointer();
+
+		window.addEventListener('error', function (event) {
+			if (!engine && !ready) {
+				showError('Не загрузился файл движка Godot (index.js). Проверьте HTTPS-ссылку и обновите страницу.\n' + (event.message || 'Ошибка загрузки JavaScript'));
+			}
+		});
+		window.addEventListener('unhandledrejection', function (event) {
+			console.error('Unhandled loading error:', event.reason);
+			if (!ready && !loading) {
+				showError('Ошибка загрузки: ' + (event.reason && event.reason.message ? event.reason.message : event.reason));
+			}
 		});
 
-		function webglSupported() {
-			try {
-				const c = document.createElement('canvas');
-				return !!(window.WebGL2RenderingContext && c.getContext('webgl2'));
-			} catch (e) { return false; }
-		}
+		function startLoad() {
+			if (loading || ready) return;
+			if (typeof Engine === 'undefined') {
+				showError('Файл движка Godot не загрузился. Обновите страницу; если ошибка повторится, проверьте публикацию файлов index.js и index.wasm.');
+				return;
+			}
+			if (!Engine.isWebGLAvailable(2)) {
+				showError('Браузер не поддерживает WebGL 2 или аппаратное ускорение отключено. Откройте игру в актуальном Chrome.');
+				document.getElementById('bar-outer').style.display = 'none';
+				return;
+			}
 
-		if (!webglSupported()) {
-			statusEl.textContent = 'WebGL 2 Required';
-			errorEl.style.display = 'block';
-			errorEl.textContent = 'WebGL 2 is not available in this browser. Please use a modern browser with hardware acceleration enabled.';
-			document.getElementById('bar-outer').style.display = 'none';
-		} else {
-			// Real download telemetry tracking
-			GODOT_CONFIG['onProgress'] = function (current, total) {
-				if (downloadComplete) return;
-				const pct = total > 0 ? Math.min(100, (current / total) * 100) : 0;
-				bar.style.width = Math.max(3, pct) + '%';
-				const mbLoaded = (current / (1024 * 1024)).toFixed(1);
-				if (total > 0) {
-					const mbTotal = (total / (1024 * 1024)).toFixed(1);
-					statusEl.textContent = 'Loading game assets... ' + Math.round(pct) + '% (' + mbLoaded + ' / ' + mbTotal + ' MB)';
-				} else {
-					statusEl.textContent = 'Loading game assets... ' + mbLoaded + ' MB';
-				}
-			};
+			loading = true;
+			errorEl.style.display = 'none';
+			retryBtn.style.display = 'none';
+			playBtn.style.display = 'none';
+			statusEl.textContent = 'Подготовка движка Godot…';
+			bar.style.width = '3%';
 
 			const exe = GODOT_CONFIG.executable || 'index';
 			const pack = GODOT_CONFIG.mainPack || (exe + '.pck');
-			GODOT_CONFIG.args = ['--main-pack', pack].concat(GODOT_CONFIG.args || []);
-			GODOT_CONFIG.serviceWorker = '';
+			GODOT_CONFIG.onProgress = function (current, total) {
+				if (ready) return;
+				const pct = total > 0 ? Math.min(99, (current / total) * 100) : 0;
+				bar.style.width = Math.max(3, pct) + '%';
+				const loaded = (current / (1024 * 1024)).toFixed(1);
+				statusEl.textContent = total > 0
+					? 'Загрузка движка: ' + Math.round(pct) + '% (' + loaded + ' / ' + (total / (1024 * 1024)).toFixed(1) + ' МБ)'
+					: 'Загрузка движка: ' + loaded + ' МБ';
+			};
 
-			engine = new Engine(GODOT_CONFIG);
-
-			function startLoad() {
-				errorEl.style.display = 'none';
-				retryBtn.style.display = 'none';
-				statusEl.textContent = 'Initializing engine...';
-				bar.style.width = '3%';
-
-				// Download & compile WASM and preload PCK immediately in parallel
+			try {
+				engine = engine || new Engine(GODOT_CONFIG);
 				Promise.all([
 					engine.init(exe),
 					engine.preloadFile(pack, pack)
-				]).then(() => {
-					downloadComplete = true;
+				]).then(function () {
+					loading = false;
+					ready = true;
 					bar.style.width = '100%';
-					statusEl.textContent = 'Ready!';
-					const tipEl = document.getElementById('tip');
-					if (tipEl) tipEl.textContent = 'Game assets ready • Saved to cache';
+					statusEl.textContent = 'Игра загружена';
+					if (tipEl) tipEl.textContent = 'Нажмите «ИГРАТЬ», чтобы начать';
+					playBtn.textContent = 'ИГРАТЬ';
 					playBtn.style.display = 'inline-block';
-				}).catch(err => {
+					playBtn.disabled = false;
+					playBtn.style.opacity = '1';
+				}).catch(function (err) {
 					console.error('Asset load error:', err);
-					downloadComplete = true;
-					statusEl.textContent = 'Failed to load';
-					errorEl.style.display = 'block';
-					errorEl.textContent = 'Loading failed: ' + (err.message || err) + '\nPlease check your connection and retry.';
-					retryBtn.style.display = 'inline-block';
+					showError('Не удалось загрузить файлы игры: ' + (err && err.message ? err.message : err) + '\nПроверьте интернет-соединение и нажмите «Повторить».');
 				});
+			} catch (err) {
+				console.error('Engine initialization error:', err);
+				showError('Ошибка запуска движка: ' + (err && err.message ? err.message : err));
 			}
+		}
 
-			retryBtn.addEventListener('click', () => {
-				startLoad();
-			});
+		retryBtn.addEventListener('click', function () {
+			loading = false;
+			ready = false;
+			startLoad();
+		});
 
-			playBtn.addEventListener('click', () => {
-				playBtn.disabled = true;
-				playBtn.style.opacity = '0.5';
-				statusEl.textContent = 'Starting game...';
-				forceUnlockPointer();
+		playBtn.addEventListener('click', function () {
+			if (!engine || !ready) return;
+			playBtn.disabled = true;
+			playBtn.style.opacity = '0.5';
+			statusEl.textContent = 'Запуск игры…';
+			forceUnlockPointer();
+			try {
+				const contexts = [window.AudioContext, window.webkitAudioContext].filter(Boolean);
+				contexts.forEach(function (Ctx) {
+					try { const context = new Ctx(); if (context.resume) context.resume(); } catch (e) {}
+				});
+			} catch (e) {}
 
-				// Resume AudioContext inside the user gesture
-				try {
-					const contexts = [window.AudioContext, window.webkitAudioContext].filter(Boolean);
-					contexts.forEach(Ctx => { try { const c = new Ctx(); if (c.resume) c.resume(); } catch (e) {} });
-				} catch (e) {}
-
-				// Engine is already inited & preloaded, start() completes instantly
-				engine.start({ args: ['--main-pack', pack] }).then(() => {
+			engine.start({ args: ['--main-pack', GODOT_CONFIG.mainPack || ((GODOT_CONFIG.executable || 'index') + '.pck')] })
+				.then(function () {
 					loader.classList.add('hidden');
-				}).catch(err => {
+				})
+				.catch(function (err) {
 					console.error('Start error:', err);
-					errorEl.style.display = 'block';
-					errorEl.textContent = 'Failed to start game: ' + (err.message || err);
+					showError('Движок загрузился, но игра не запустилась: ' + (err && err.message ? err.message : err));
 					playBtn.disabled = false;
 					playBtn.style.opacity = '1';
 				});
-			});
+		});
 
-			// Begin loading immediately on page load!
+		if (typeof Engine === 'undefined') {
+			showError('Не найден движок Godot (index.js). Проверьте, что Web-сборка опубликована целиком.');
+		} else {
 			startLoad();
 		}
 	</script>
