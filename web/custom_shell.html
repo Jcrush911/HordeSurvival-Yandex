@@ -146,8 +146,8 @@
 			<h1>HordeSurvival 3D</h1>
 			<div class="subtitle">Stylized Roguelite Survival</div>
 			<div id="bar-outer"><div id="bar-inner"></div></div>
-			<div id="status">Connecting...</div>
-			<div id="tip">First visit downloads engine assets (~10 MB) • Subsequent visits load instantly</div>
+			<div id="status">Загрузка движка Godot…</div>
+			<div id="tip">При первом запуске загружается движок (около 10 МБ)</div>
 			<button id="click-to-play">PLAY NOW</button>
 			<div id="error"></div>
 			<button id="retry-btn">Retry</button>
@@ -185,6 +185,13 @@
 	</script>
 	<script src="$GODOT_URL"></script>
 	<script>
+		// Cache game files for repeat visits. The game still works if caching is unavailable.
+		if ('serviceWorker' in navigator) {
+			navigator.serviceWorker.register('sw.js', { scope: './' })
+				.then(function (registration) { registration.update().catch(function () {}); })
+				.catch(function (err) { console.warn('Service worker unavailable:', err); });
+		}
+
 		const GODOT_CONFIG = $GODOT_CONFIG;
 		const loader = document.getElementById('loader');
 		const bar = document.getElementById('bar-inner');
