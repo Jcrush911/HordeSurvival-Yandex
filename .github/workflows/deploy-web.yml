@@ -67,7 +67,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Pages artifact
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/yandex-integration'
         uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
@@ -91,7 +91,7 @@ jobs:
           retention-days: 30
 
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/work/yandex-integration'
     needs: build
     runs-on: ubuntu-latest
     environment:
