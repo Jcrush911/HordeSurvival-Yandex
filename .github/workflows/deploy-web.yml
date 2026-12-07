@@ -2,7 +2,7 @@ name: Deploy Web Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/yandex-integration]
   workflow_dispatch:
 
 permissions:
@@ -47,22 +47,27 @@ jobs:
         with:
           name: headless-test-results
           path: build/test-results
+          if-no-files-found: ignore
 
       - name: Export Web build
         run: |
           mkdir -p build/web
           godot --headless --export-release "Web" build/web/index.html
-          # Pre-compress index.wasm with gzip -9 (cuts network transfer from 39.5MB to 10MB)
           gzip -9 -k build/web/index.wasm
 
       - name: Deploy service worker
         run: |
-          # Stamp the SW cache name with the commit SHA so each deploy
-          # invalidates the engine cache — otherwise clients would keep
-          # serving the previous build's wasm/pck forever.
           sed "s/hs3d-v4/hs3d-$GITHUB_SHA/" web/sw.js > build/web/sw.js
 
+      - name: Upload Web build for branch testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: horde-survival-3d-web
+          path: build/web
+          retention-days: 14
+
       - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
@@ -73,15 +78,10 @@ jobs:
           set -euo pipefail
           mkdir -p build/itch
           cp -r build/web/. build/itch/
-          # itch.io serves the build from an iframe wrapper; the exported
-          # entry point has to be renamed so it does not shadow the wrapper.
           mv build/itch/index.html build/itch/game.html
           cp web/itch/itch.html build/itch/index.html
-          # The service worker is stamped per deploy for GitHub Pages and is
-          # not needed on itch.io.
           rm -f build/itch/sw.js
           (cd build/itch && zip -qr ../horde-survival-3d-itch.zip .)
-          echo "itch.io package: build/horde-survival-3d-itch.zip"
 
       - name: Upload itch.io package
         uses: actions/upload-artifact@v4
@@ -91,6 +91,7 @@ jobs:
           retention-days: 30
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:
